@@ -1,6 +1,7 @@
 package com.tac5studios.elementseconomy.core;
 
 import com.tac5studios.elementseconomy.config.Features;
+import com.tac5studios.elementsvault.Account;
 import com.tac5studios.elementsvault.Cause;
 import com.tac5studios.elementsvault.Currency;
 import com.tac5studios.elementsvault.EconomyService;
@@ -107,6 +108,53 @@ final class ApiFacade implements EconomyService {
 
     @Override
     public Result transfer(UUID from, UUID to, Money money, Cause cause) {
+        return write() ? eco.transfer(from, to, money, cause) : off(money);
+    }
+
+    // ---------- named accounts ----------
+
+    @Override
+    public boolean supportsAccounts(Currency currency) {
+        return eco.supportsAccounts(currency);
+    }
+
+    @Override
+    public boolean hasAccount(Account account) {
+        return read() && eco.hasAccount(account);
+    }
+
+    @Override
+    public Result createAccount(Account account, Cause cause) {
+        return write() ? eco.createAccount(account, cause) : off(account.currency().zero());
+    }
+
+    @Override
+    public Result deleteAccount(Account account, Cause cause) {
+        return write() ? eco.deleteAccount(account, cause) : off(account.currency().zero());
+    }
+
+    @Override
+    public List<Account> accounts(UUID owner, Currency currency) {
+        return read() ? eco.accounts(owner, currency) : List.of();
+    }
+
+    @Override
+    public Money balance(Account account) {
+        return read() ? eco.balance(account) : account.currency().zero();
+    }
+
+    @Override
+    public Result withdraw(Account account, Money money, Cause cause) {
+        return write() ? eco.withdraw(account, money, cause) : off(money);
+    }
+
+    @Override
+    public Result deposit(Account account, Money money, Cause cause) {
+        return write() ? eco.deposit(account, money, cause) : off(money);
+    }
+
+    @Override
+    public Result transfer(Account from, Account to, Money money, Cause cause) {
         return write() ? eco.transfer(from, to, money, cause) : off(money);
     }
 

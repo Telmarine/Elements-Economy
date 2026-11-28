@@ -60,7 +60,7 @@ public final class Features {
 
     // Elements: Vault API
     public static final BooleanValue API, API_READ, API_WRITE, API_ASYNC, API_EVENTS, API_EXTERNAL_BACKENDS,
-            API_EXTERNAL_BRIDGES;
+            API_EXTERNAL_BRIDGES, API_NAMED_ACCOUNTS;
 
     // Bridges to other money systems
     public static final BooleanValue BRIDGES, BRIDGE_IMPACTOR, BRIDGE_OCTO, BRIDGE_SDM, BRIDGE_LIGHTMANS_TYPE;
@@ -229,6 +229,7 @@ public final class Features {
         API_EVENTS = sw(b, "events", true, "Send events for payments, sales and the currency switch-over.");
         API_EXTERNAL_BACKENDS = sw(b, "external_backends", true, "Other mods can add their own currency. (restart)");
         API_EXTERNAL_BRIDGES = sw(b, "external_bridges", true, "Other mods can add their own shop bridge. (restart)");
+        API_NAMED_ACCOUNTS = sw(b, "named_accounts", true, "Other mods can keep named accounts here, such as team banks.");
         b.pop();
 
         b.comment("Lets mods built on other money systems use Elements: Economy money.").push("bridges");

@@ -6,6 +6,7 @@ import com.tac5studios.elementseconomy.config.Features;
 import com.tac5studios.elementseconomy.currency.CurrencyDetector;
 import com.tac5studios.elementseconomy.currency.KnownCurrency;
 import com.tac5studios.elementseconomy.storage.TransactionLog;
+import com.tac5studios.elementsvault.Account;
 import com.tac5studios.elementsvault.Capability;
 import com.tac5studios.elementsvault.Cause;
 import com.tac5studios.elementsvault.Currency;
@@ -548,6 +549,151 @@ public final class Economy implements EconomyService {
             case WITHDRAW -> Accounts.record(player, kind, cause.actor(), money, cause.reason(), false);
             case SET -> Accounts.record(player, kind + " set", cause.actor(), money, cause.reason(), true);
         }
+    }
+
+    // ---------- named accounts (team banks) ----------
+
+    @Override
+    public boolean supportsAccounts(Currency currency) {
+        return Features.on(Features.API, Features.API_NAMED_ACCOUNTS) && backend(currency) != null;
+    }
+
+    private static boolean badName(Account a) {
+        return a.name() == null || a.name().isBlank() || a.name().contains("|");
+    }
+
+    @Override
+    public boolean hasAccount(Account account) {
+        return account.isDefault() || (supportsAccounts(account.currency()) && NamedAccounts.exists(account));
+    }
+
+    @Override
+    public Result createAccount(Account account, Cause cause) {
+        Money zero = account.currency().zero();
+        if (account.isDefault()) return Result.ok(zero, null, null);
+        if (!supportsAccounts(account.currency())) return Result.fail(Result.Reason.NOT_SUPPORTED, zero);
+        if (badName(account)) return Result.fail(Result.Reason.NOT_SUPPORTED, zero, Component.literal("Bad account name"));
+        if (NamedAccounts.exists(account)) return Result.fail(Result.Reason.NOT_SUPPORTED, zero, Component.literal("Account already exists"));
+        NamedAccounts.create(account);
+        accountLog("OPEN", account, zero, cause);
+        return Result.ok(zero, zero, zero);
+    }
+
+    @Override
+    public Result deleteAccount(Account account, Cause cause) {
+        Money zero = account.currency().zero();
+        if (account.isDefault() || !supportsAccounts(account.currency())) return Result.fail(Result.Reason.NOT_SUPPORTED, zero);
+        if (!NamedAccounts.exists(account)) return Result.fail(Result.Reason.ACCOUNT_MISSING, zero);
+        if (NamedAccounts.amount(account).signum() != 0) {
+            return Result.fail(Result.Reason.LIMIT, balance(account), Component.literal("Account isn't empty"));
+        }
+        NamedAccounts.delete(account);
+        accountLog("CLOSE", account, zero, cause);
+        return Result.ok(zero, zero, zero);
+    }
+
+    @Override
+    public List<Account> accounts(UUID owner, Currency currency) {
+        List<Account> out = new ArrayList<>();
+        out.add(Account.of(owner, currency));
+        if (supportsAccounts(currency)) out.addAll(NamedAccounts.of(owner, currency));
+        return out;
+    }
+
+    @Override
+    public Money balance(Account account) {
+        if (account.isDefault()) return balance(account.owner(), account.currency());
+        if (!supportsAccounts(account.currency())) return account.currency().zero();
+        return account.currency().of(NamedAccounts.amount(account));
+    }
+
+    /** Checks for a change on a named account. Null when it can go ahead. */
+    private Result accountCheck(Account account, Money money) {
+        if (money.isNegative() || money.isZero()) return Result.fail(Result.Reason.INVALID_AMOUNT, money);
+        if (!money.currency().id().equals(account.currency().id())) {
+            return Result.fail(Result.Reason.NOT_SUPPORTED, money, Component.literal("Wrong currency for this account"));
+        }
+        if (!supportsAccounts(account.currency())) return Result.fail(Result.Reason.NOT_SUPPORTED, money);
+        if (!NamedAccounts.exists(account)) return Result.fail(Result.Reason.ACCOUNT_MISSING, money);
+        return null;
+    }
+
+    @Override
+    public Result withdraw(Account account, Money money, Cause cause) {
+        if (account.isDefault()) return withdraw(account.owner(), money, cause);
+        Result bad = accountCheck(account, money);
+        if (bad != null) return bad;
+        BigInteger now = NamedAccounts.amount(account);
+        if (now.compareTo(money.amount()) < 0) {
+            return Result.fail(Result.Reason.INSUFFICIENT_FUNDS, money, Component.literal("Not enough money"));
+        }
+        BigInteger after = now.subtract(money.amount());
+        NamedAccounts.setAmount(account, after);
+        accountLog("WITHDRAW", account, money, cause);
+        return Result.ok(money, money.currency().of(now), money.currency().of(after));
+    }
+
+    @Override
+    public Result deposit(Account account, Money money, Cause cause) {
+        if (account.isDefault()) return deposit(account.owner(), money, cause);
+        Result bad = accountCheck(account, money);
+        if (bad != null) return bad;
+        BigInteger now = NamedAccounts.amount(account);
+        BigInteger after = now.add(money.amount());
+        NamedAccounts.setAmount(account, after);
+        accountLog("DEPOSIT", account, money, cause);
+        return Result.ok(money, money.currency().of(now), money.currency().of(after));
+    }
+
+    @Override
+    public Result transfer(Account from, Account to, Money money, Cause cause) {
+        if (from.isDefault() && to.isDefault()) return transfer(from.owner(), to.owner(), money, cause);
+        if (from.equals(to)) return Result.fail(Result.Reason.NOT_SUPPORTED, money, Component.literal("Same account"));
+
+        if (from.isDefault()) { // player -> named account
+            Result bad = accountCheck(to, money);
+            if (bad != null) return bad;
+            Result out = withdraw(from.owner(), money, cause);
+            if (!out.success()) return out;
+            Result in = deposit(to, money, cause);
+            if (!in.success()) deposit(from.owner(), money, Cause.system("refund: " + in.reason()));
+            return in.success() ? out : in;
+        }
+
+        Result bad = accountCheck(from, money);
+        if (bad != null) return bad;
+        if (NamedAccounts.amount(from).compareTo(money.amount()) < 0) {
+            return Result.fail(Result.Reason.INSUFFICIENT_FUNDS, money, Component.literal("Not enough money"));
+        }
+
+        if (to.isDefault()) { // named account -> player
+            Result room = canDeposit(to.owner(), money);
+            if (!room.success()) return room;
+            Result out = withdraw(from, money, cause);
+            if (!out.success()) return out;
+            Result in = deposit(to.owner(), money, cause);
+            if (!in.success()) deposit(from, money, Cause.system("refund: " + in.reason()));
+            return in.success() ? out : in;
+        }
+
+        Result badTo = accountCheck(to, money); // named -> named
+        if (badTo != null) return badTo;
+        Result out = withdraw(from, money, cause);
+        if (!out.success()) return out;
+        Result in = deposit(to, money, cause);
+        if (!in.success()) deposit(from, money, Cause.system("refund: " + in.reason()));
+        return in.success() ? out : in;
+    }
+
+    private void accountLog(String kind, Account account, Money money, Cause cause) {
+        StringBuilder line = new StringBuilder("account ").append(account.name()).append(" of ").append(account.owner());
+        line.append(' ').append(format(money)).append(" (").append(money.currency().name().getString()).append(')');
+        line.append(" [").append(cause.type().name().toLowerCase());
+        if (!cause.source().isEmpty()) line.append(' ').append(cause.source());
+        if (cause.actor() != null) line.append(" by ").append(Accounts.name(cause.actor()));
+        line.append(']');
+        if (!cause.reason().isEmpty()) line.append(" \"").append(cause.reason()).append('"');
+        TransactionLog.add("ACCOUNT_" + kind, line.toString());
     }
 
     // ---------- converting ----------

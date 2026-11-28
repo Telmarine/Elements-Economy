@@ -45,5 +45,8 @@ public final class Collections {
     /** Accounts kept for other mods through a bridge (e.g. OctoEconomy bank accounts). Key: bridge + account id. Value: { currency, amount }. */
     public static final String BRIDGE_ACCOUNTS = "bridge_accounts";
 
+    /** Named accounts other mods keep through Elements: Vault (team banks). Key: owner|name|currency. Value: owner, name, currency, amount, created. */
+    public static final String NAMED_ACCOUNTS = "named_accounts";
+
     private Collections() {}
 }
