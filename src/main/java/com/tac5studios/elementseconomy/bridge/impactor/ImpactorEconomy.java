@@ -3,6 +3,7 @@ package com.tac5studios.elementseconomy.bridge.impactor;
 import com.google.common.collect.ArrayListMultimap;
 import com.google.common.collect.Multimap;
 import com.tac5studios.elementseconomy.bridge.Bridges;
+import com.tac5studios.elementseconomy.bridge.Proxies;
 import com.tac5studios.elementseconomy.config.EconomyConfig;
 import com.tac5studios.elementseconomy.config.Features;
 import com.tac5studios.elementseconomy.core.Amounts;
@@ -13,52 +14,53 @@ import com.tac5studios.elementsvault.Cause;
 import com.tac5studios.elementsvault.Holding;
 import com.tac5studios.elementsvault.Money;
 import com.tac5studios.elementsvault.Result;
-import net.impactdev.impactor.api.economy.EconomyService;
-import net.impactdev.impactor.api.economy.accounts.Account;
-import net.impactdev.impactor.api.economy.currency.Currency;
-import net.impactdev.impactor.api.economy.currency.CurrencyProvider;
-import net.impactdev.impactor.api.economy.transactions.EconomyTransaction;
-import net.impactdev.impactor.api.economy.transactions.EconomyTransferTransaction;
-import net.impactdev.impactor.api.economy.transactions.details.EconomyResultType;
-import net.impactdev.impactor.api.economy.transactions.details.EconomyTransactionType;
-import net.kyori.adventure.key.Key;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.util.TriState;
 import net.minecraft.resources.ResourceLocation;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Instant;
 import java.util.LinkedHashSet;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Supplier;
 
 /**
  * Impactor's economy service, answered by Elements: Economy. Impactor currencies are views of
  * Elements: Economy currencies (same id, e.g. elements_economy:digital); every balance change goes
  * through the economy core, so logs, history, events and limits all apply.
+ * Impactor's interfaces are answered with proxies, so no Impactor class is referenced directly.
  */
-final class ImpactorEconomy implements EconomyService {
+final class ImpactorEconomy {
 
     private static final Cause CAUSE = Cause.plugin("impactor");
 
-    private final Map<ResourceLocation, View> views = new ConcurrentHashMap<>();
-    private final Provider provider = new Provider();
+    private static final String API = "net.impactdev.impactor.api.economy.";
+    private static final String SERVICE = API + "EconomyService";
+    private static final String PROVIDER = API + "currency.CurrencyProvider";
+    private static final String CURRENCY = API + "currency.Currency";
+    private static final String FORMATTING = API + "currency.Currency$CurrencyFormatting";
+    private static final String ACCOUNT = API + "accounts.Account";
+    private static final String TRANSACTION = API + "transactions.EconomyTransaction";
+    private static final String TRANSFER = API + "transactions.EconomyTransferTransaction";
+    private static final String RESULT_TYPE = API + "transactions.details.EconomyResultType";
+    private static final String TRANSACTION_TYPE = API + "transactions.details.EconomyTransactionType";
+    private static final String KEY = "net.kyori.adventure.key.Key";
+    private static final String COMPONENT = "net.kyori.adventure.text.Component";
+    private static final String TRI_STATE = "net.kyori.adventure.util.TriState";
 
-    @Override
-    public String name() {
-        return "Elements: Economy";
+    private final Map<ResourceLocation, Object> views = new ConcurrentHashMap<>();
+    private final Object provider;
+
+    ImpactorEconomy() throws ReflectiveOperationException {
+        provider = Proxies.make("ElementsEconomyCurrencies", this::provider, PROVIDER);
     }
 
-    @Override
-    public CurrencyProvider currencies() {
-        return provider;
+    /** The service object handed to Impactor. */
+    Object service() throws ReflectiveOperationException {
+        return Proxies.make("ElementsEconomyService", this::service, SERVICE);
     }
 
     private static Economy economy() {
@@ -67,301 +69,271 @@ final class ImpactorEconomy implements EconomyService {
         return e;
     }
 
-    private View view(com.tac5studios.elementsvault.Currency c) {
-        return views.computeIfAbsent(c.id(), id -> new View(id));
+    private Object view(com.tac5studios.elementsvault.Currency c) {
+        return views.computeIfAbsent(c.id(), id -> {
+            try {
+                View v = new View(id);
+                return Proxies.make(v, v::call, CURRENCY);
+            } catch (ReflectiveOperationException ex) {
+                throw new IllegalStateException(ex);
+            }
+        });
     }
 
-    /** Our currency for an Impactor currency (only our own views are accepted). */
-    private static Optional<com.tac5studios.elementsvault.Currency> ours(Currency c) {
-        if (!(c instanceof View v)) return Optional.empty();
-        return economy().currency(v.id);
+    private Object primaryView() {
+        return view(economy().primaryCurrency());
     }
 
-    @Override
-    public CompletableFuture<Boolean> hasAccount(Currency currency, UUID uuid) {
-        return CompletableFuture.completedFuture(ours(currency).isPresent());
+    /** Our view behind an Impactor currency, or null when the currency isn't ours. */
+    private static View ours(Object currency) {
+        return Proxies.self(currency) instanceof View v ? v : null;
     }
 
-    @Override
-    public CompletableFuture<Account> account(Currency currency, UUID uuid) {
-        return CompletableFuture.completedFuture(new PlayerAccount(currency instanceof View v ? v : (View) provider.primary(), uuid));
+    private Object account(Object currency, UUID owner) throws ReflectiveOperationException {
+        Object view = ours(currency) != null ? currency : primaryView();
+        PlayerAccount a = new PlayerAccount(view, owner);
+        a.proxy = Proxies.make(a, a::call, ACCOUNT);
+        return a.proxy;
     }
 
-    @Override
-    public CompletableFuture<Account> account(Currency currency, UUID uuid, Account.AccountModifier modifier) {
-        return account(currency, uuid); // virtual accounts are kept like any other account
+    // ---------- EconomyService ----------
+
+    private Object service(String method, Object[] a) throws ReflectiveOperationException {
+        return switch (method) {
+            case "name" -> "Elements: Economy";
+            case "currencies" -> provider;
+            case "hasAccount" -> {
+                View v = ours(a[0]);
+                yield CompletableFuture.completedFuture(v != null && economy().currency(v.id).isPresent());
+            }
+            case "account" -> CompletableFuture.completedFuture(account(a[0], (UUID) a[1])); // virtual accounts are kept like any other
+            case "accounts" -> CompletableFuture.supplyAsync(() -> Bridges.onServer(this::allAccounts));
+            case "deleteAccount" -> {
+                Object acc = account(a[0], (UUID) a[1]);
+                ((PlayerAccount) Proxies.self(acc)).run("SET", BigDecimal.ZERO);
+                yield CompletableFuture.completedFuture(null);
+            }
+            case "save" -> CompletableFuture.completedFuture(null); // every change is saved as it happens
+            default -> Proxies.UNHANDLED;
+        };
     }
 
-    @Override
-    public CompletableFuture<Multimap<Currency, Account>> accounts() {
-        return CompletableFuture.supplyAsync(() -> Bridges.onServer(() -> {
-            Multimap<Currency, Account> out = ArrayListMultimap.create();
+    private Multimap<Object, Object> allAccounts() {
+        Multimap<Object, Object> out = ArrayListMultimap.create();
+        try {
             for (com.tac5studios.elementsvault.Currency c : economy().activeCurrencies()) {
                 if (!c.can(Capability.LIST_ALL)) continue;
-                View v = view(c);
-                for (Holding h : economy().top(c, Integer.MAX_VALUE)) out.put(v, new PlayerAccount(v, h.player()));
+                Object v = view(c);
+                for (Holding h : economy().top(c, Integer.MAX_VALUE)) out.put(v, account(v, h.player()));
             }
-            return out;
-        }));
+        } catch (ReflectiveOperationException ex) {
+            throw new IllegalStateException(ex);
+        }
+        return out;
     }
 
-    @Override
-    public CompletableFuture<Void> deleteAccount(Currency currency, UUID uuid) {
-        new PlayerAccount(currency instanceof View v ? v : (View) provider.primary(), uuid).set(BigDecimal.ZERO);
-        return CompletableFuture.completedFuture(null);
+    // ---------- CurrencyProvider ----------
+
+    private Object provider(String method, Object[] a) throws ReflectiveOperationException {
+        return switch (method) {
+            case "primary" -> primaryView();
+            case "currency" -> {
+                ResourceLocation id = ResourceLocation.tryParse((String) Proxies.call(a[0], "asString"));
+                if (id == null) yield Optional.empty();
+                yield economy().currency(id).filter(c -> economy().activeCurrencies().contains(c)).map(this::view);
+            }
+            case "registered" -> registered();
+            case "register" -> CompletableFuture.completedFuture(false); // currencies come from Elements: Economy's own setup
+            default -> Proxies.UNHANDLED;
+        };
     }
 
-    @Override
-    public CompletableFuture<Void> save(Account account) {
-        return CompletableFuture.completedFuture(null); // every change is saved as it happens
+    private Set<Object> registered() {
+        // SDM Economy lists every currency registered here. With bridges.sdm_currency off, hide them from it.
+        if (!Features.on(Features.BRIDGES, Features.BRIDGE_SDM) && calledBySdm()) return Set.of();
+        if (!Economy.running()) return Set.of();
+        Set<Object> out = new LinkedHashSet<>();
+        for (com.tac5studios.elementsvault.Currency c : economy().activeCurrencies()) out.add(view(c));
+        return out;
     }
 
-    // ---------- currencies ----------
-
-    private final class Provider implements CurrencyProvider {
-
-        @Override
-        public Currency primary() {
-            return view(economy().primaryCurrency());
-        }
-
-        @Override
-        public Optional<Currency> currency(Key key) {
-            ResourceLocation id = ResourceLocation.tryParse(key.asString());
-            if (id == null) return Optional.empty();
-            return economy().currency(id).filter(c -> economy().activeCurrencies().contains(c)).map(c -> (Currency) view(c));
-        }
-
-        @Override
-        public Set<Currency> registered() {
-            // SDM Economy lists every currency registered here. With bridges.sdm_currency off, hide them from it.
-            if (!Features.on(Features.BRIDGES, Features.BRIDGE_SDM) && calledBySdm()) return Set.of();
-            if (!Economy.running()) return Set.of();
-            Set<Currency> out = new LinkedHashSet<>();
-            for (com.tac5studios.elementsvault.Currency c : economy().activeCurrencies()) out.add(view(c));
-            return out;
-        }
-
-        @Override
-        public CompletableFuture<Boolean> register(Currency currency) {
-            return CompletableFuture.completedFuture(false); // currencies come from Elements: Economy's own setup
-        }
-
-        private boolean calledBySdm() {
-            return StackWalker.getInstance().walk(s -> s.limit(8).anyMatch(f -> f.getClassName().startsWith("net.sixik.")));
-        }
+    private static boolean calledBySdm() {
+        return StackWalker.getInstance().walk(s -> s.limit(12).anyMatch(f -> f.getClassName().startsWith("net.sixik.")));
     }
+
+    // ---------- Currency ----------
 
     /** An Elements: Economy currency, as Impactor sees it. */
-    private static final class View implements Currency {
-        private final ResourceLocation id;
-
-        View(ResourceLocation id) {
-            this.id = id;
-        }
+    private record View(ResourceLocation id) {
 
         private com.tac5studios.elementsvault.Currency c() {
             return economy().currency(id).orElseThrow(() -> new IllegalStateException("Currency " + id + " is gone"));
         }
 
-        @Override
-        public Key key() {
-            return Key.key(id.getNamespace(), id.getPath());
+        private static Object text(String s) throws ReflectiveOperationException {
+            return Proxies.callStatic(COMPONENT, "text", s);
         }
 
-        @Override
-        public Component singular() {
-            return Component.text(c().name().getString());
+        Object call(String method, Object[] a) throws ReflectiveOperationException {
+            return switch (method) {
+                case "key" -> Proxies.callStatic(KEY, "key", id.getNamespace(), id.getPath());
+                case "singular" -> text(c().name().getString());
+                case "plural" -> c() instanceof DigitalCurrency ? text(EconomyConfig.DIGITAL_PLURAL.get()) : text(c().name().getString());
+                case "symbol" -> {
+                    String s = c().symbol();
+                    yield text(s == null || s.isEmpty() ? "◎" : s);
+                }
+                case "formatting" -> Proxies.construct(FORMATTING, "<amount>", "<amount>");
+                case "defaultAccountBalance" -> defaultBalance();
+                case "decimals" -> c().decimals();
+                case "primary" -> economy().primaryCurrency().id().equals(id);
+                case "transferable" -> Proxies.constant(TRI_STATE, "TRUE");
+                case "format" -> {
+                    BigDecimal amount = (BigDecimal) a[0];
+                    com.tac5studios.elementsvault.Currency c = c();
+                    String formatted = economy().format(c.of(Bridges.toUnits(amount.abs(), c.decimals())));
+                    yield text(amount.signum() < 0 ? "-" + formatted : formatted);
+                }
+                default -> Proxies.UNHANDLED;
+            };
         }
 
-        @Override
-        public Component plural() {
-            if (c() instanceof DigitalCurrency) return Component.text(EconomyConfig.DIGITAL_PLURAL.get());
-            return singular();
-        }
-
-        @Override
-        public Component symbol() {
-            String s = c().symbol();
-            return Component.text(s == null || s.isEmpty() ? "◎" : s);
-        }
-
-        @Override
-        public CurrencyFormatting formatting() {
-            return new CurrencyFormatting("<amount>", "<amount>");
-        }
-
-        @Override
-        public BigDecimal defaultAccountBalance() {
+        BigDecimal defaultBalance() {
             if (!(c() instanceof DigitalCurrency d) || !Features.on(Features.ECONOMY, Features.ECO_STARTING_BALANCE)) return BigDecimal.ZERO;
             BigInteger start = Amounts.parseOrZero(EconomyConfig.STARTING_BALANCE.get(), d.decimals()).orElse(BigInteger.ZERO);
             return Bridges.fromUnits(start, d.decimals());
         }
 
         @Override
-        public int decimals() {
-            return c().decimals();
-        }
-
-        @Override
-        public boolean primary() {
-            return economy().primaryCurrency().id().equals(id);
-        }
-
-        @Override
-        public TriState transferable() {
-            return TriState.TRUE;
-        }
-
-        @Override
-        public Component format(BigDecimal amount, boolean condensed, Locale locale) {
-            com.tac5studios.elementsvault.Currency c = c();
-            BigInteger units = Bridges.toUnits(amount.abs(), c.decimals());
-            String text = economy().format(c.of(units));
-            return Component.text(amount.signum() < 0 ? "-" + text : text);
-        }
-
-        @Override
-        public boolean equals(Object o) {
-            return o instanceof View v && v.id.equals(id);
-        }
-
-        @Override
-        public int hashCode() {
-            return id.hashCode();
-        }
-
-        @Override
-        public String toString() {
+        public @org.jetbrains.annotations.NotNull String toString() {
             return "ElementsEconomyCurrency[" + id + "]";
         }
     }
 
     // ---------- accounts ----------
 
-    private static final class PlayerAccount implements Account {
-        private final View view;
+    private static final class PlayerAccount {
+        private final Object view;
         private final UUID owner;
+        Object proxy;
 
-        PlayerAccount(View view, UUID owner) {
+        PlayerAccount(Object view, UUID owner) {
             this.view = view;
             this.owner = owner;
         }
 
-        @Override
-        public Currency currency() {
-            return view;
+        private View v() {
+            return ours(view);
         }
 
-        @Override
-        public UUID owner() {
-            return owner;
+        Object call(String method, Object[] a) throws ReflectiveOperationException {
+            return switch (method) {
+                case "currency" -> view;
+                case "owner" -> owner;
+                case "virtual" -> false;
+                case "balance" -> Bridges.onServer(() -> {
+                    com.tac5studios.elementsvault.Currency c = v().c();
+                    return Bridges.fromUnits(economy().balance(owner, c).amount(), c.decimals());
+                });
+                case "set" -> run("SET", (BigDecimal) a[0]);
+                case "withdraw" -> run("WITHDRAW", (BigDecimal) a[0]);
+                case "deposit" -> run("DEPOSIT", (BigDecimal) a[0]);
+                case "reset" -> {
+                    BigDecimal start = v().defaultBalance();
+                    Result r = change("SET", start);
+                    yield transaction("RESET", start, r == null ? "INVALID" : result(r));
+                }
+                case "transfer" -> transfer(a[0], (BigDecimal) a[1]);
+                default -> Proxies.UNHANDLED;
+            };
         }
 
-        @Override
-        public boolean virtual() {
-            return false;
+        Object run(String type, BigDecimal amount) throws ReflectiveOperationException {
+            Result r = change(type, amount);
+            return transaction(type, amount, r == null ? "INVALID" : result(r));
         }
 
-        @Override
-        public BigDecimal balance() {
+        /** Null when the amount isn't valid. */
+        private Result change(String type, BigDecimal amount) {
             return Bridges.onServer(() -> {
-                com.tac5studios.elementsvault.Currency c = view.c();
-                return Bridges.fromUnits(economy().balance(owner, c).amount(), c.decimals());
-            });
-        }
-
-        private EconomyTransaction run(EconomyTransactionType type, BigDecimal amount) {
-            return Bridges.onServer(() -> {
-                com.tac5studios.elementsvault.Currency c = view.c();
+                com.tac5studios.elementsvault.Currency c = v().c();
                 BigInteger units = Bridges.toUnits(amount, c.decimals());
-                if (units.signum() < 0) return new Transaction(this, type, amount, EconomyResultType.INVALID);
+                if (units.signum() < 0) return null;
                 Money m = c.of(units);
-                Result r = switch (type) {
-                    case DEPOSIT -> economy().deposit(owner, m, CAUSE);
-                    case WITHDRAW -> economy().withdraw(owner, m, CAUSE);
+                return switch (type) {
+                    case "DEPOSIT" -> economy().deposit(owner, m, CAUSE);
+                    case "WITHDRAW" -> economy().withdraw(owner, m, CAUSE);
                     default -> economy().set(owner, m, CAUSE);
                 };
-                return new Transaction(this, type, amount, result(r));
             });
         }
 
-        @Override
-        public EconomyTransaction set(BigDecimal amount) {
-            return run(EconomyTransactionType.SET, amount);
-        }
-
-        @Override
-        public EconomyTransaction withdraw(BigDecimal amount) {
-            return run(EconomyTransactionType.WITHDRAW, amount);
-        }
-
-        @Override
-        public EconomyTransaction deposit(BigDecimal amount) {
-            return run(EconomyTransactionType.DEPOSIT, amount);
-        }
-
-        @Override
-        public EconomyTransaction reset() {
-            EconomyTransaction t = run(EconomyTransactionType.SET, view.defaultAccountBalance());
-            return new Transaction(this, EconomyTransactionType.RESET, t.amount(), t.result());
-        }
-
-        @Override
-        public EconomyTransferTransaction transfer(Account to, BigDecimal amount) {
-            return Bridges.onServer(() -> {
-                if (!(to.currency() instanceof View tv) || !tv.equals(view)) {
-                    return new Transfer(this, to, amount, EconomyResultType.INVALID);
-                }
-                com.tac5studios.elementsvault.Currency c = view.c();
+        private Object transfer(Object to, BigDecimal amount) throws ReflectiveOperationException {
+            View target = ours(Proxies.call(to, "currency"));
+            if (target == null || !target.equals(v())) return transferResult(to, amount, "INVALID");
+            UUID toOwner = (UUID) Proxies.call(to, "owner");
+            String outcome = Bridges.onServer(() -> {
+                com.tac5studios.elementsvault.Currency c = v().c();
                 BigInteger units = Bridges.toUnits(amount, c.decimals());
-                if (units.signum() <= 0) return new Transfer(this, to, amount, EconomyResultType.INVALID);
-                Result r = economy().transfer(owner, to.owner(), c.of(units), CAUSE);
-                return new Transfer(this, to, amount, result(r));
+                if (units.signum() <= 0) return "INVALID";
+                return result(economy().transfer(owner, toOwner, c.of(units), CAUSE));
             });
+            return transferResult(to, amount, outcome);
+        }
+
+        private Object transaction(String type, BigDecimal amount, String result) throws ReflectiveOperationException {
+            Object typeValue = Proxies.constant(TRANSACTION_TYPE, type);
+            Object resultValue = Proxies.constant(RESULT_TYPE, result);
+            Instant time = Instant.now();
+            return Proxies.make("ElementsEconomyTransaction[" + type + " " + amount + " " + result + "]", (method, a) -> switch (method) {
+                case "currency" -> view;
+                case "account" -> proxy;
+                case "amount" -> amount;
+                case "type" -> typeValue;
+                case "result" -> resultValue;
+                case "message" -> null;
+                case "timestamp" -> time;
+                default -> Proxies.UNHANDLED;
+            }, TRANSACTION);
+        }
+
+        private Object transferResult(Object to, BigDecimal amount, String result) throws ReflectiveOperationException {
+            Object resultValue = Proxies.constant(RESULT_TYPE, result);
+            return Proxies.make("ElementsEconomyTransfer[" + amount + " " + result + "]", (method, a) -> switch (method) {
+                case "currency" -> view;
+                case "from" -> proxy;
+                case "to" -> to;
+                case "amount" -> amount;
+                case "result" -> resultValue;
+                case "message" -> null;
+                default -> Proxies.UNHANDLED;
+            }, TRANSFER);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof PlayerAccount p && p.owner.equals(owner) && p.view.equals(view);
+        }
+
+        @Override
+        public int hashCode() {
+            return owner.hashCode() * 31 + view.hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return "ElementsEconomyAccount[" + owner + "]";
         }
     }
 
-    private static EconomyResultType result(Result r) {
-        if (r.success()) return EconomyResultType.SUCCESS;
+    private static String result(Result r) {
+        if (r.success()) return "SUCCESS";
         return switch (r.reason()) {
-            case INSUFFICIENT_FUNDS -> EconomyResultType.NOT_ENOUGH_FUNDS;
-            case INVALID_AMOUNT -> EconomyResultType.INVALID;
-            case CANCELLED -> EconomyResultType.CANCELLED;
-            case LIMIT -> EconomyResultType.NO_REMAINING_SPACE;
-            default -> EconomyResultType.FAILED;
+            case INSUFFICIENT_FUNDS -> "NOT_ENOUGH_FUNDS";
+            case INVALID_AMOUNT -> "INVALID";
+            case CANCELLED -> "CANCELLED";
+            case LIMIT -> "NO_REMAINING_SPACE";
+            default -> "FAILED";
         };
-    }
-
-    // ---------- results ----------
-
-    private record Transaction(Account account, EconomyTransactionType type, BigDecimal amount,
-                               EconomyResultType result, Instant timestamp) implements EconomyTransaction {
-        Transaction(Account account, EconomyTransactionType type, BigDecimal amount, EconomyResultType result) {
-            this(account, type, amount, result, Instant.now());
-        }
-
-        @Override
-        public Currency currency() {
-            return account.currency();
-        }
-
-        @Override
-        public Supplier<Component> message() {
-            return null;
-        }
-    }
-
-    private record Transfer(Account from, Account to, BigDecimal amount, EconomyResultType result)
-            implements EconomyTransferTransaction {
-        @Override
-        public Currency currency() {
-            return from.currency();
-        }
-
-        @Override
-        public Supplier<Component> message() {
-            return null;
-        }
     }
 }

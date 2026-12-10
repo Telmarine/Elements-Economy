@@ -20,8 +20,8 @@ import java.util.function.Supplier;
  *  - Impactor: suggested as Impactor's economy service (AH Plus, Cobblemon mods, and SDM Economy 2.x,
  *    which lists every Impactor currency as an SDM currency).
  *  - OctoEconomy (Eights Economy P, Shoppy): set as the economy in Eights' provider event.
- *
- * Each bridge class touches the other mod's classes, so it is only loaded when that mod is installed.
+ * <p>
+ * The bridges reach the other mods' classes by reflection and only start when that mod is installed.
  */
 public final class Bridges {
 
@@ -38,14 +38,14 @@ public final class Bridges {
         if (mods.isLoaded(IMPACTOR)) {
             try {
                 com.tac5studios.elementseconomy.bridge.impactor.ImpactorBridge.register();
-            } catch (LinkageError | RuntimeException ex) {
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException ex) {
                 ElementsEconomy.LOGGER.warn("[Economy] Impactor bridge could not start: {}", ex.toString());
             }
         }
         if (mods.isLoaded(EIGHTS)) {
             try {
                 com.tac5studios.elementseconomy.bridge.octo.OctoBridge.register();
-            } catch (LinkageError | RuntimeException ex) {
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException ex) {
                 ElementsEconomy.LOGGER.warn("[Economy] OctoEconomy bridge could not start: {}", ex.toString());
             }
         }

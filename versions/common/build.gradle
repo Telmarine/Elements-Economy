@@ -1,0 +1,26 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+repositories {
+    mavenLocal()      // Elements: Vault, published from the elements-vault folder
+    mavenCentral()
+}
+
+// Shared code, compiled against 1.21.3
+neoForge {
+    version = '21.3.100'
+}
+
+tasks.withType(ProcessResources).configureEach {
+    exclude 'META-INF/neoforge.mods.toml'
+}
+
+dependencies {
+    compileOnly "com.tac5studios:elements_vault:1.0.2-1.21.3-10"
+    // YAML storage library, put inside each version jar (jar-in-jar)
+    implementation "org.yaml:snakeyaml:2.2"
+}

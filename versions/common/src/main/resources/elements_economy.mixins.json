@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.tac5studios.elementseconomy.mixin",
+  "plugin": "com.tac5studios.elementseconomy.integration.MixinGate",
+  "compatibilityLevel": "JAVA_21",
+  "server": [
+    "ServerPlayerGameModeMixin",
+    "CreateDrillMixin",
+    "CreateMovingDrillMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

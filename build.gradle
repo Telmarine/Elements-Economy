@@ -29,12 +29,6 @@ dependencies {
     jarJar("org.yaml:snakeyaml:[2.2,3.0)") { version { prefer snakeyaml_version } }
 }
 
-// Compile-only stubs of other mods' APIs (Impactor, Kyori Adventure/Event, OctoEconomy) live in src/main/java
-// so the bridges compile without those mods. They are never shipped: the real classes come from the mods.
-tasks.withType(Jar).configureEach {
-    exclude 'net/impactdev/**', 'net/kyori/**', 'com/epherical/**'
-}
-
 // The full jar (with the YAML library) is the main output: elements_economy-<version>.jar
 tasks.named('jar') { archiveClassifier = 'slim' }
 tasks.named('jarJar') { archiveClassifier = '' }
@@ -53,3 +47,6 @@ tasks.withType(ProcessResources).configureEach {
         expand replaceProperties + [project: project]
     }
 }
+
+// build also makes the 1.21.3+ jars
+tasks.named("build") { dependsOn gradle.includedBuild("versions").task(":assemble") }

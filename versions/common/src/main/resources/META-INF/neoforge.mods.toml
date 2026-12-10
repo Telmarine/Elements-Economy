@@ -1,0 +1,43 @@
+modLoader = "javafml"
+loaderVersion = "${loader_version_range}"
+license = "${mod_license}"
+
+[[mods]]
+modId = "${mod_id}"
+version = "${mod_version}"
+displayName = "${mod_name}"
+authors = "${mod_authors}"
+description = '''${mod_description}'''
+
+[[dependencies.elements_economy]]
+    modId = "neoforge"
+    type = "required"
+    versionRange = "${neo_version_range}"
+    ordering = "NONE"
+    side = "BOTH"
+
+[[dependencies.elements_economy]]
+    modId = "minecraft"
+    type = "required"
+    versionRange = "${minecraft_version_range}"
+    ordering = "NONE"
+    side = "BOTH"
+
+# Separate jar: install Elements: Vault next to Economy.
+[[dependencies.elements_economy]]
+    modId = "elements_vault"
+    type = "required"
+    versionRange = "${vault_version_range}"
+    ordering = "AFTER"
+    side = "SERVER"
+
+# Optional link only. Economy runs without Nexus, and Nexus runs without Economy.
+[[dependencies.elements_economy]]
+    modId = "elements_nexus"
+    type = "optional"
+    versionRange = "[1.0.0,)"
+    ordering = "NONE"
+    side = "SERVER"
+
+[[mixins]]
+config = "elements_economy.mixins.json"

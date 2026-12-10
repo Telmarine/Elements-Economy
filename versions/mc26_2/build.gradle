@@ -1,0 +1,10 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+// 26.2
+ext.neoVersion = '26.2.0.95'
+ext.renameFiles = ['../common11/renames.txt', '../mc26_1/renames.txt', '../mc26_2/renames.txt']
+ext.vaultMc = '26.2'
+apply from: '../mc26.gradle'

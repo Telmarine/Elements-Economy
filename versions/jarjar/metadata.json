@@ -1,0 +1,16 @@
+{
+  "jars": [
+    {
+      "identifier": {
+        "group": "org.yaml",
+        "artifact": "snakeyaml"
+      },
+      "version": {
+        "range": "[2.2,3.0)",
+        "artifactVersion": "2.2"
+      },
+      "path": "META-INF/jarjar/snakeyaml-2.2.jar",
+      "isObfuscated": false
+    }
+  ]
+}

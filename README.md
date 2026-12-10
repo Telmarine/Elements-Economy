@@ -1,10 +1,25 @@
 # Elements: Economy
 
-![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-62B47A?style=for-the-badge) ![NeoForge](https://img.shields.io/badge/NeoForge-21.1.x-E68A2E?style=for-the-badge) ![Environment](https://img.shields.io/badge/Environment-Server-5865F2?style=for-the-badge) ![Type](https://img.shields.io/badge/Type-Economy%20%2F%20Shops-8A2BE2?style=for-the-badge) [![Source](https://img.shields.io/badge/Source-GitHub-181717?style=for-the-badge&logo=github)](https://github.com/Telmarine/elements-economy)
+![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1--26.3-62B47A?style=for-the-badge) ![NeoForge](https://img.shields.io/badge/NeoForge-21.1.x--26.3.x-E68A2E?style=for-the-badge) ![Environment](https://img.shields.io/badge/Environment-Server-5865F2?style=for-the-badge) ![Type](https://img.shields.io/badge/Type-Economy%20%2F%20Shops-8A2BE2?style=for-the-badge) [![Source](https://img.shields.io/badge/Source-GitHub-181717?style=for-the-badge&logo=github)](https://github.com/Telmarine/elements-economy)
 
-Elements: Economy is a server-side economy mod for NeoForge 1.21.1. I couldn't find an economy setup for 1.21.1 that worked with the mods I already run, so I made my own. It finds whatever currency your server uses and connects it to your shops and auction house, so everything runs on the same money. When you change currency later, everything follows.
+Elements: Economy is a server-side economy mod for NeoForge 1.21.1 and up. I couldn't find an economy setup for 1.21.1 that worked with the mods I already run, so I made my own. It finds whatever currency your server uses and connects it to your shops and auction house, so everything runs on the same money. When you change currency later, everything follows.
 
 It runs on its own or next to Elements: Nexus. Neither one needs the other.
+
+## Versions
+
+Every jar has the same features, configs and commands. Grab the one for your Minecraft version, plus the Elements: Vault jar for the same version.
+
+| Minecraft | Jar |
+| --- | --- |
+| 1.21.1 | `elements_economy-<version>.jar` |
+| 1.21.3 - 1.21.10 | `elements_economy-<version>-1.21.3-10.jar` |
+| 1.21.11 | `elements_economy-<version>-1.21.11.jar` |
+| 26.1.x | `elements_economy-<version>-26.1.jar` |
+| 26.2.x | `elements_economy-<version>-26.2.jar` |
+| 26.3.x | `elements_economy-<version>-26.3.jar` |
+
+1.21.2 isn't supported (NeoForge only had beta builds for it). Bridges and currency mods only work on versions those mods are made for.
 
 ## Features
 
@@ -102,8 +117,13 @@ Prices are typed as one number in your smallest currency unit. With Emerald 1 / 
 
 ## Building
 
-1. In `elements-vault`: `gradlew publishToMavenLocal` (once per Vault version).
-2. Here: `gradlew build`. The jar is `build/libs/elements_economy-<version>.jar`.
+All jars land in `build/libs/`.
+
+1. In `elements-vault`: publish Vault to your local Maven (see its README), for each Minecraft version you build.
+2. 1.21.1: `gradlew build` (Java 21). On 1.21.1 use the full jar, not `-slim`.
+3. 1.21.3 and up: `gradlew -p versions assemble` (the 26.x jars need JDK 25; Gradle downloads it if it's missing).
+
+The 1.21.1 code is in `src/`. The newer versions share the code in `versions/common`; the calls that differ per version are in `versions/v3`, `v5`, `v6`, `v9`, `v11` and `v26`, and the rename lists for 1.21.11 and 26.x are in `versions/common11` and `versions/mc26_*`.
 
 Design notes are in `docs/`.
 

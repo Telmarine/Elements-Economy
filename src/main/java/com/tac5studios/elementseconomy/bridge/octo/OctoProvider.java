@@ -1,11 +1,8 @@
 package com.tac5studios.elementseconomy.bridge.octo;
 
-import com.epherical.octoecon.api.OctoEconomy;
-import com.epherical.octoecon.api.user.FakeUser;
-import com.epherical.octoecon.api.user.UniqueUser;
-import com.epherical.octoecon.api.user.User;
 import com.google.gson.JsonObject;
 import com.tac5studios.elementseconomy.bridge.Bridges;
+import com.tac5studios.elementseconomy.bridge.Proxies;
 import com.tac5studios.elementseconomy.core.Accounts;
 import com.tac5studios.elementseconomy.core.Economy;
 import com.tac5studios.elementseconomy.storage.Collections;
@@ -20,11 +17,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
-import org.jetbrains.annotations.Nullable;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,10 +28,57 @@ import java.util.UUID;
  * OctoEconomy answered by Elements: Economy, always in the primary currency.
  * Player accounts are Elements: Economy balances. Fake accounts (named by a resource location, used by
  * mods for banks or server accounts) are kept in collection "bridge_accounts" as { currency, amount }.
+ * OctoEconomy's interfaces are answered with proxies, so no Eights class is referenced directly.
  */
-final class OctoProvider implements OctoEconomy<OctoProvider.Player, OctoProvider.Fake> {
+final class OctoProvider {
 
     private static final String FAKE_PREFIX = "octo:";
+    private static final String API = "com.epherical.octoecon.api.";
+
+    private OctoProvider() {}
+
+    /** The provider object handed to Eights Economy. */
+    static Object create() throws ReflectiveOperationException {
+        OctoProvider p = new OctoProvider();
+        return Proxies.make("ElementsEconomyOctoProvider", p::call, API + "OctoEconomy");
+    }
+
+    private Object call(String method, Object[] a) throws ReflectiveOperationException {
+        return switch (method) {
+            case "enabled" -> Economy.running();
+            case "setServer", "onPlayerJoin", "onPlayerLeave", "close" -> null;
+            case "savePlayers" -> {
+                Storage.moneyChanged(); // balances are saved by Elements: Economy's own timer
+                yield null;
+            }
+            case "getOrCreateAccount" -> new Fake((ResourceLocation) a[0]).proxy();
+            case "getOrCreatePlayerAccount" -> new Player((UUID) a[0]).proxy();
+            case "getPlayerAccountByName" -> {
+                Player p = byName((String) a[0]);
+                yield p == null ? null : p.proxy();
+            }
+            case "getUniqueUsers" -> proxies(players());
+            case "getFakeUsers" -> proxies(fakes());
+            case "getAllUsers" -> {
+                List<Object> out = proxies(players());
+                out.addAll(proxies(fakes()));
+                yield out;
+            }
+            case "hasAccount" -> a[0] instanceof UUID || Storage.get().has(Collections.BRIDGE_ACCOUNTS, FAKE_PREFIX + a[0]);
+            case "deleteAccount" -> {
+                if (a[0] instanceof UUID id) Bridges.onServer(() -> new Player(id).change("set", BigInteger.ZERO, "delete account"));
+                else Storage.get().remove(Collections.BRIDGE_ACCOUNTS, FAKE_PREFIX + a[0]);
+                yield true;
+            }
+            default -> Proxies.UNHANDLED;
+        };
+    }
+
+    private static List<Object> proxies(List<? extends Base> users) throws ReflectiveOperationException {
+        List<Object> out = new ArrayList<>();
+        for (Base u : users) out.add(u.proxy());
+        return out;
+    }
 
     private static Economy economy() {
         Economy e = Economy.get();
@@ -52,42 +94,9 @@ final class OctoProvider implements OctoEconomy<OctoProvider.Player, OctoProvide
         return new Cause(Cause.Type.PLUGIN, null, Bridges.EIGHTS, reason == null ? "" : reason);
     }
 
-    // ---------- OctoEconomy ----------
+    // ---------- accounts ----------
 
-    @Override
-    public boolean enabled() {
-        return Economy.running();
-    }
-
-    @Override
-    public void setServer(@Nullable MinecraftServer server) {}
-
-    @Override
-    public void onPlayerJoin(UUID uuid) {}
-
-    @Override
-    public void onPlayerLeave(UUID uuid) {}
-
-    @Override
-    public void savePlayers() {
-        Storage.moneyChanged(); // balances are saved by Elements: Economy's own timer
-    }
-
-    @Override
-    public void close() {}
-
-    @Override
-    public Fake getOrCreateAccount(ResourceLocation identifier) {
-        return new Fake(identifier);
-    }
-
-    @Override
-    public Player getOrCreatePlayerAccount(UUID identifier) {
-        return new Player(identifier);
-    }
-
-    @Override
-    public @Nullable Player getPlayerAccountByName(String name) {
+    private static Player byName(String name) {
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
         if (server == null) return null;
         ServerPlayer online = server.getPlayerList().getPlayerByName(name);
@@ -99,8 +108,7 @@ final class OctoProvider implements OctoEconomy<OctoProvider.Player, OctoProvide
         return null;
     }
 
-    @Override
-    public Collection<Player> getUniqueUsers() {
+    private static List<Player> players() {
         List<Player> out = new ArrayList<>();
         for (String k : Accounts.keys()) {
             try {
@@ -112,15 +120,7 @@ final class OctoProvider implements OctoEconomy<OctoProvider.Player, OctoProvide
         return out;
     }
 
-    @Override
-    public Collection<User> getAllUsers() {
-        List<User> out = new ArrayList<>(getUniqueUsers());
-        out.addAll(getFakeUsers());
-        return out;
-    }
-
-    @Override
-    public Collection<Fake> getFakeUsers() {
+    private static List<Fake> fakes() {
         List<Fake> out = new ArrayList<>();
         for (String k : Storage.get().keys(Collections.BRIDGE_ACCOUNTS)) {
             if (!k.startsWith(FAKE_PREFIX)) continue;
@@ -130,75 +130,61 @@ final class OctoProvider implements OctoEconomy<OctoProvider.Player, OctoProvide
         return out;
     }
 
-    @Override
-    public boolean hasAccount(UUID identifier) {
-        return true;
-    }
-
-    @Override
-    public boolean hasAccount(ResourceLocation identifier) {
-        return Storage.get().has(Collections.BRIDGE_ACCOUNTS, FAKE_PREFIX + identifier);
-    }
-
-    @Override
-    public boolean deleteAccount(UUID identifier) {
-        new Player(identifier).setBalance(0, "delete account");
-        return true;
-    }
-
-    @Override
-    public boolean deleteAccount(ResourceLocation identifier) {
-        Storage.get().remove(Collections.BRIDGE_ACCOUNTS, FAKE_PREFIX + identifier);
-        return true;
-    }
-
     // ---------- users ----------
 
     /** Shared money logic; subclasses say where the balance lives. */
-    abstract static class Base implements User {
+    abstract static class Base {
 
         abstract BigInteger units();
 
         abstract boolean change(String kind, BigInteger units, String reason);
 
-        @Override
-        public double getBalance(String reasonCode) {
-            return Bridges.onServer(() -> Bridges.fromUnits(units(), primary().decimals()).doubleValue());
+        abstract String identity();
+
+        abstract Component displayName();
+
+        /** The OctoEconomy interface this user is handed out as. */
+        abstract String type();
+
+        /** Answers for the calls only one kind of user has. */
+        abstract Object own(String method);
+
+        Object proxy() throws ReflectiveOperationException {
+            return Proxies.make(this, this::call, API + "user." + type());
         }
 
-        @Override
-        public boolean hasAmount(double amount, String reasonCode) {
-            BigInteger want = Bridges.toUnits(amount, primary().decimals());
-            return want.signum() >= 0 && Bridges.onServer(() -> units().compareTo(want) >= 0);
+        private Object call(String method, Object[] a) {
+            return switch (method) {
+                case "getBalance" -> Bridges.onServer(() -> Bridges.fromUnits(units(), primary().decimals()).doubleValue());
+                case "hasAmount" -> {
+                    BigInteger want = Bridges.toUnits((double) a[0], primary().decimals());
+                    yield want.signum() >= 0 && Bridges.onServer(() -> units().compareTo(want) >= 0);
+                }
+                case "resetBalance" -> money("set", 0, (String) a[0]);
+                case "setBalance" -> money("set", (double) a[0], (String) a[1]);
+                case "depositMoney" -> money("deposit", (double) a[0], (String) a[1]);
+                case "withdrawMoney" -> money("withdraw", (double) a[0], (String) a[1]);
+                case "sendTo" -> {
+                    sendTo(Proxies.self(a[0]), (double) a[1], (String) a[2]);
+                    yield null;
+                }
+                case "getIdentity" -> identity();
+                case "getDisplayName" -> displayName();
+                case "isDirty" -> false;
+                default -> own(method);
+            };
         }
 
-        @Override
-        public void resetBalance(String reasonCode) {
-            setBalance(0, reasonCode);
-        }
-
-        @Override
-        public void setBalance(double amount, String reasonCode) {
+        private Object money(String kind, double amount, String reason) {
             BigInteger units = Bridges.toUnits(amount, primary().decimals());
-            if (units.signum() >= 0) Bridges.onServer(() -> change("set", units, reasonCode));
+            boolean valid = kind.equals("set") ? units.signum() >= 0 : units.signum() > 0;
+            if (valid) Bridges.onServer(() -> change(kind, units, reason));
+            return null;
         }
 
-        @Override
-        public void depositMoney(double amount, String reasonCode) {
+        private void sendTo(Object target, double amount, String reasonCode) {
             BigInteger units = Bridges.toUnits(amount, primary().decimals());
-            if (units.signum() > 0) Bridges.onServer(() -> change("deposit", units, reasonCode));
-        }
-
-        @Override
-        public void withdrawMoney(double amount, String reasonCode) {
-            BigInteger units = Bridges.toUnits(amount, primary().decimals());
-            if (units.signum() > 0) Bridges.onServer(() -> change("withdraw", units, reasonCode));
-        }
-
-        @Override
-        public void sendTo(User user, double amount, String reasonCode) {
-            BigInteger units = Bridges.toUnits(amount, primary().decimals());
-            if (units.signum() <= 0 || !(user instanceof Base to)) return;
+            if (units.signum() <= 0 || !(target instanceof Base to)) return;
             Bridges.onServer(() -> {
                 if (this instanceof Player a && to instanceof Player b) {
                     return economy().transfer(a.id, b.id, primary().of(units), cause(reasonCode)).success();
@@ -211,15 +197,10 @@ final class OctoProvider implements OctoEconomy<OctoProvider.Player, OctoProvide
                 return true;
             });
         }
-
-        @Override
-        public boolean isDirty() {
-            return false;
-        }
     }
 
     /** A player: the Elements: Economy balance in the primary currency. */
-    static final class Player extends Base implements UniqueUser {
+    static final class Player extends Base {
         final UUID id;
 
         Player(UUID id) {
@@ -243,23 +224,43 @@ final class OctoProvider implements OctoEconomy<OctoProvider.Player, OctoProvide
         }
 
         @Override
-        public UUID getUserID() {
-            return id;
+        String identity() {
+            return id.toString();
         }
 
         @Override
-        public Component getDisplayName() {
+        Component displayName() {
             return Component.literal(Accounts.name(id));
         }
 
         @Override
-        public String getIdentity() {
-            return id.toString();
+        String type() {
+            return "UniqueUser";
+        }
+
+        @Override
+        Object own(String method) {
+            return method.equals("getUserID") ? id : Proxies.UNHANDLED;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Player p && p.id.equals(id);
+        }
+
+        @Override
+        public int hashCode() {
+            return id.hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return "ElementsEconomyPlayer[" + id + "]";
         }
     }
 
     /** A named account kept by Elements: Economy for another mod. */
-    static final class Fake extends Base implements FakeUser {
+    static final class Fake extends Base {
         final ResourceLocation id;
 
         Fake(ResourceLocation id) {
@@ -301,18 +302,38 @@ final class OctoProvider implements OctoEconomy<OctoProvider.Player, OctoProvide
         }
 
         @Override
-        public ResourceLocation getResourceLocation() {
-            return id;
+        String identity() {
+            return id.toString();
         }
 
         @Override
-        public Component getDisplayName() {
+        Component displayName() {
             return Component.literal(id.toString());
         }
 
         @Override
-        public String getIdentity() {
-            return id.toString();
+        String type() {
+            return "FakeUser";
+        }
+
+        @Override
+        Object own(String method) {
+            return method.equals("getResourceLocation") ? id : Proxies.UNHANDLED;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Fake f && f.id.equals(id);
+        }
+
+        @Override
+        public int hashCode() {
+            return id.hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return "ElementsEconomyAccount[" + id + "]";
         }
     }
 }
